@@ -1,0 +1,32 @@
+@import "tailwindcss";
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/*
+ * Akzentfarbe der Oberfläche (Hagendorn IT).
+ * Alle "indigo"-Klassen der Oberfläche laufen über --brand; der Wert kommt zur Laufzeit
+ * aus APP_ACCENT bzw. branding.json (siehe src/lib/app-branding.ts, gesetzt im Layout).
+ * Unlayered -> überschreibt die Tailwind-Standardpalette.
+ */
+:root {
+  --brand: #e8590c;
+  --color-indigo-50: color-mix(in oklab, var(--brand) 7%, white);
+  --color-indigo-100: color-mix(in oklab, var(--brand) 14%, white);
+  --color-indigo-200: color-mix(in oklab, var(--brand) 30%, white);
+  --color-indigo-300: color-mix(in oklab, var(--brand) 50%, white);
+  --color-indigo-500: color-mix(in oklab, var(--brand) 88%, white);
+  --color-indigo-600: var(--brand);
+  --color-indigo-700: color-mix(in oklab, var(--brand) 82%, black);
+  --color-indigo-800: color-mix(in oklab, var(--brand) 65%, black);
+  --color-indigo-900: color-mix(in oklab, var(--brand) 50%, black);
+}

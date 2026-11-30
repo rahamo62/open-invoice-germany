@@ -1,0 +1,112 @@
+# OpenInvoice Germany — EINE Instanz (App + PostgreSQL).
+# Pro Kunde/Benutzer wird dieser Stack einmal mit eigener .env gestartet:
+#   cp deploy/.env.example deploy/.env   (Werte setzen, siehe docs/DEPLOYMENT.md)
+#   docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
+# Nur die App veröffentlicht einen Port (BIND_IP:APP_PORT) — für den Nginx der OPNsense.
+# Die Datenbank ist nur im internen Compose-Netz erreichbar.
+
+name: ${INSTANCE_NAME:?INSTANCE_NAME fehlt in .env}
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: oig
+      POSTGRES_DB: openinvoice
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD fehlt in .env}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U oig -d openinvoice"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    networks: [internal]
+
+  app:
+    image: ${APP_IMAGE:-openinvoice-germany:latest}
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://oig:${DB_PASSWORD}@db:5432/openinvoice?schema=public
+      AUTH_SECRET: ${AUTH_SECRET:?AUTH_SECRET fehlt in .env}
+      CRON_SECRET: ${CRON_SECRET:-}
+      # Erscheinungsbild + Anbieter/Lizenz (Fußzeile, Seite /lizenz)
+      APP_ACCENT: ${APP_ACCENT:-}
+      PROVIDER_NAME: ${PROVIDER_NAME:-Hagendorn IT}
+      PROVIDER_URL: ${PROVIDER_URL:-https://www.hagendorn.de}
+      PROVIDER_EMAIL: ${PROVIDER_EMAIL:-support@hagendorn.de}
+      SOURCE_URL: ${SOURCE_URL:-}
+      # true = Anmeldung nur mit Zwei-Faktor-Code (Einrichtung unter Einstellungen -> Sicherheit)
+      REQUIRE_2FA: ${REQUIRE_2FA:-false}
+      # E-Mail-Versand der Rechnungen (leer = Versand-Button deaktiviert)
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_SECURITY: ${SMTP_SECURITY:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_FROM_NAME: ${SMTP_FROM_NAME:-}
+      MAIL_COPY_TO: ${MAIL_COPY_TO:-}
+      SMTP_TLS_REJECT_UNAUTHORIZED: ${SMTP_TLS_REJECT_UNAUTHORIZED:-true}
+    # Mailserver im internen Netz direkt ansprechen (statt über die öffentliche IP).
+    # Ohne SMTP_HOST_IP in der .env bleibt dieser Eintrag wirkungslos.
+    extra_hosts:
+      - "${SMTP_HOST:-localhost}:${SMTP_HOST_IP:-127.0.0.1}"
+    volumes:
+      # Logo + Akzentfarbe für die Rechnungs-PDFs (branding.json, logo.png)
+      - ${BRANDING_DIR:-./branding}:/app/branding:ro
+    ports:
+      - "${BIND_IP:-127.0.0.1}:${APP_PORT:?APP_PORT fehlt in .env}:3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+    networks: [internal]
+
+  # Nächtliche Datenbanksicherung (pg_dump, 14 Tage Aufbewahrung) nach ./backups
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGUSER: oig
+      PGDATABASE: openinvoice
+      PGPASSWORD: ${DB_PASSWORD}
+    volumes:
+      - ${BACKUP_DIR:-./backups}:/backups
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -o pipefail
+        while true; do
+          f=/backups/openinvoice-$$(date +%Y%m%d-%H%M).sql.gz
+          # Erst in eine Temp-Datei; nur ein erfolgreicher Dump wird behalten
+          if pg_dump | gzip > "$$f.tmp"; then
+            mv "$$f.tmp" "$$f" && echo "Sicherung: $$f"
+          else
+            rm -f "$$f.tmp"; echo "FEHLER: Sicherung fehlgeschlagen, neuer Versuch in 10 Minuten" >&2
+            sleep 600; continue
+          fi
+          find /backups -name 'openinvoice-*.sql.gz' -mtime +14 -delete
+          sleep 86400
+        done
+    networks: [internal]
+
+networks:
+  internal:
+
+volumes:
+  db-data:

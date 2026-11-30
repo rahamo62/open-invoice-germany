@@ -1,0 +1,39 @@
+---
+# Semaphore-Vorlage: OpenInvoice-Sicherheitsupdate auf dem Docker-Server
+#
+# Variablen (in Semaphore unter "Extra Variables" / Environment überschreibbar):
+#   oig_dir   Projektordner auf dem Server
+#   oig_mode  ""  = Update ausführen
+#             "--nur-pruefen" = nur prüfen und berichten
+#
+# Ergebnis: grün = alles ok; rot = Fehler ODER verbleibende hohe/kritische Lücken
+# (siehe Ausgabe). Bei einem Fehler wurde der alte Stand automatisch wiederhergestellt.
+- name: OpenInvoice Sicherheitsupdate
+  hosts: "{{ oig_hosts | default('all') }}"
+  become: true
+  gather_facts: false
+  vars:
+    oig_dir: /software/erp/open-invoice-germany
+    oig_mode: ""
+  tasks:
+    - name: Update-Skript ausführen (Build kann einige Minuten dauern)
+      ansible.builtin.command:
+        cmd: "./scripts/update-abhaengigkeiten.sh {{ oig_mode }}"
+        chdir: "{{ oig_dir }}"
+      register: upd
+      async: 3600
+      poll: 30
+      changed_when: upd.rc == 0 and oig_mode == ""
+      failed_when: false
+
+    - name: Ausgabe des Skripts
+      ansible.builtin.debug:
+        msg: "{{ upd.stdout_lines + upd.stderr_lines }}"
+
+    - name: Ergebnis bewerten
+      ansible.builtin.fail:
+        msg: >-
+          {{ 'Update lief, aber es bleiben hohe/kritische Sicherheitslücken ohne automatischen Fix – bitte ansehen.'
+             if upd.rc == 2 else
+             'Update fehlgeschlagen – der vorherige Stand wurde wiederhergestellt. Details siehe Ausgabe oben.' }}
+      when: upd.rc != 0
